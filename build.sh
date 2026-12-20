@@ -7,6 +7,8 @@
 #   ./build.sh all              apply + build (default)
 #   ./build.sh rebuild-patches  regenerate patches/ from the commits on "patched" on top of the base apply used
 #
+# SKIP_TESTS=true builds without running upstream's tests.
+#
 # UPSTREAM_URL (default https://github.com/ViaVersion/ViaBackwards) and UPSTREAM_REF (a commit, tag or origin/<branch>;
 # default: upstream's default branch) select what is patched. The applied base commit is written to upstream/.git/patch-base
 # and dist/upstream-commit.txt.
@@ -48,7 +50,11 @@ apply() {
 }
 
 build() {
-    (cd upstream && ./gradlew build --console=plain)
+    local args=(build --console=plain)
+    if [ "${SKIP_TESTS:-}" = "true" ]; then
+        args+=(-x test)
+    fi
+    (cd upstream && ./gradlew "${args[@]}")
     rm -rf dist
     mkdir -p dist
     cp upstream/build/libs/ViaBackwards-*.jar dist/

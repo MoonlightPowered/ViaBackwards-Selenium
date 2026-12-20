@@ -60,7 +60,7 @@ rebuild_patches() {
     local base
     base=$(cat upstream/.git/patch-base)
     rm -f patches/*.patch
-    (cd upstream && git format-patch --quiet --zero-commit --no-signature --full-index -o "$ROOT/patches" "$base..patched")
+    (cd upstream && git format-patch --quiet --zero-commit --no-signature --no-stat --full-index -o "$ROOT/patches" "$base..patched")
     ls patches
 }
 

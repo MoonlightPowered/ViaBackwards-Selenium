@@ -1,46 +1,14 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Selenium Patches <noreply@example.invalid>
 Date: Wed, 25 Nov 2026 21:29:29 -0500
-Subject: [PATCH] End emulated client ticks of 1.8 clients with their movement
- packets
+Subject: [PATCH] Emulate client tick with movement
 
-Problem: clients older than 1.21.2 have no CLIENT_TICK_END, so PlayerPacketsTickTask sends one every server tick (with
-endPreviousTick ending a tick early when a second movement packet arrives first). For clients up to 1.8 that also ends
-ticks the client never ran: while a 1.8 client is silent (lag spike, stalled connection, packets arriving in a burst after
-a gap), the timer keeps sending tick ends. A 1.8 client sends exactly one movement packet per tick, so its movement
-packets already give the real tick boundaries.
-
-Where it matters: servers that run per client tick logic on CLIENT_TICK_END. Measured on a 26.3 Paper fork that ticks the
-player once per client tick (on the first movement packet of a tick, or on the tick end if no movement packet came), as
-1.8 servers did (the player tick only ran inside the flying packet handler), with Mineflayer 1.8.9 bots through
-ViaRewind/ViaBackwards/ViaVersion:
-- a bot stall of 178 ms gave the player 3 extra player ticks; a 1.8 bot silent for 1.5 s got 29 ticks from tick ends,
-  where a 1.8 server gives none
-- a victim that goes silent for 3 or 6 ticks every 12 ticks and then sends the held packets in one burst: 10 to 27 extra
-  player ticks per test window of about 60 client ticks from tick ends sent during the silences, and the peak height of the knockback
-  combo was 0.30 to 0.98 blocks below a 1.8 server (PandaSpigot), against at most 0.055 between two PandaSpigot runs
-- a 1.8 bot silent for 3 s got 58 ticks from tick ends
-With this change: the same bursts give at most 0.13 tick end driven ticks per window on average,
-player ticks equal client ticks (plus one per teleport confirmation), peak height within 0.041 blocks of PandaSpigot; a silent
-1.8 client gets no tick ends; 1.12.2 and 1.20.4 clients still get 20 timer tick ends per second while idle; riding a
-minecart or boat ends one tick per look + steer pair; no kicks.
-
-Change, only for clients up to 1.8 (1.9 to 1.21.1 clients send movement only on change and keep the timer unchanged):
-- send CLIENT_TICK_END right after each movement packet, after the translated packet itself (and anything sent before it,
-  e.g. the teleport confirmation), instead of on the timer; the timer keeps its player input emulation
-- in a vehicle the 1.8 client sends its look packet and then the steer packet, so end the tick after the steer packet;
-  if none follows, the next movement packet ends the previous tick first
----
- .../rewriter/EntityPacketRewriter1_21_2.java  | 38 +++++++++++++++++++
- .../v1_21_2to1_21/storage/PlayerStorage.java  | 16 ++++++++
- .../task/PlayerPacketsTickTask.java           |  2 +-
- 3 files changed, 55 insertions(+), 1 deletion(-)
 
 diff --git a/common/src/main/java/com/viaversion/viabackwards/protocol/v1_21_2to1_21/rewriter/EntityPacketRewriter1_21_2.java b/common/src/main/java/com/viaversion/viabackwards/protocol/v1_21_2to1_21/rewriter/EntityPacketRewriter1_21_2.java
-index 2dd6eca63e239a750723dd24757370c01243e6d6..8a6b83ff02215f0896ddbc73ebd41957a441f276 100644
+index 0f6af3568c3dc3f80e24d04d8d07460e60294529..c4336578a7fe92495ab4c04cb8b0f429ca508256 100644
 --- a/common/src/main/java/com/viaversion/viabackwards/protocol/v1_21_2to1_21/rewriter/EntityPacketRewriter1_21_2.java
 +++ b/common/src/main/java/com/viaversion/viabackwards/protocol/v1_21_2to1_21/rewriter/EntityPacketRewriter1_21_2.java
-@@ -367,6 +367,12 @@ public final class EntityPacketRewriter1_21_2 extends EntityRewriter<Clientbound
+@@ -348,6 +348,12 @@ public final class EntityPacketRewriter1_21_2 extends EntityRewriter<Clientbound
              // Player input no longer sets the sneaking state on the server
              // Send the change separately if needed (= when in a vehicle and player commands aren't sent by the old client)
              sendSneakingPlayerCommand(wrapper, sneaking);
@@ -53,7 +21,7 @@ index 2dd6eca63e239a750723dd24757370c01243e6d6..8a6b83ff02215f0896ddbc73ebd41957
          });
  
          protocol.registerServerbound(ServerboundPackets1_20_5.MOVE_PLAYER_POS, wrapper -> {
-@@ -374,23 +380,27 @@ public final class EntityPacketRewriter1_21_2 extends EntityRewriter<Clientbound
+@@ -355,23 +361,27 @@ public final class EntityPacketRewriter1_21_2 extends EntityRewriter<Clientbound
              endPreviousTick(wrapper, storage);
              storage.setPosFromPacket(wrapper);
              fixOnGround(wrapper);
@@ -81,7 +49,7 @@ index 2dd6eca63e239a750723dd24757370c01243e6d6..8a6b83ff02215f0896ddbc73ebd41957
          });
          protocol.registerServerbound(ServerboundPackets1_20_5.MOVE_VEHICLE, wrapper -> {
              final PlayerStorage storage = wrapper.user().<BackwardsStorables1_21_2>storables(protocol).playerStorage();
-@@ -656,11 +666,39 @@ public final class EntityPacketRewriter1_21_2 extends EntityRewriter<Clientbound
+@@ -637,11 +647,39 @@ public final class EntityPacketRewriter1_21_2 extends EntityRewriter<Clientbound
      // Client tick ends are emulated on a timer, which drifts against the client's own tick and can put two movement packets into
      // the same tick - 26.3 servers disconnect on that. Take the tick rate from the client's movement packets while it is moving
      private void endPreviousTick(final PacketWrapper wrapper, final PlayerStorage storage) {

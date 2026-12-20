@@ -1,0 +1,7 @@
+# upstream ViaBackwards clone with the patches applied (created by build.sh)
+upstream/
+# built jars
+dist/
+.gradle/
+.idea/
+*.iml
